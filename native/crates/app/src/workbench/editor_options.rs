@@ -5,6 +5,7 @@ use config::configuration::Overrides;
 use serde_json::{Value, json};
 
 use super::Workbench;
+use super::editor_view::font_info::{FONT_LIGATURES_OFF, FONT_LIGATURES_ON};
 use crate::editor::OpenEditor;
 
 /// editorOptions.ts `IEditorOption`: the setting and its `validate`, which falls back to the option's default.
@@ -161,22 +162,20 @@ pub(super) const UNICODE_HIGHLIGHT_ALLOWED_CHARACTERS: EditorOption<Value> = Edi
 pub(super) const WORD_SEPARATORS: EditorOption<String> = EditorOption { key: "editor.wordSeparators", validate: |value| string(value, crate::editor::word_operations::DEFAULT_WORD_SEPARATORS) };
 pub(super) const WORD_WRAP_INDICATOR: EditorOption<bool> = EditorOption { key: "editor.wordWrapIndicator", validate: |value| boolean(value, false) };
 
-/// editorOptions.ts `boolean`: the string `"false"` is false, any other value is JavaScript's `Boolean(value)`.
-/// shortcut: an unset option and an explicit `null` are both the default, upstream makes `null` false.
 /// `EditorFontLigatures.validate`: `EditorFontLigatures.OFF` when undefined, `"false"`, empty or falsy.
 fn font_ligatures(value: &Value) -> &str {
-    const OFF: &str = r#""liga" off, "calt" off"#;
-    const ON: &str = r#""liga" on, "calt" on"#;
     match value {
-        Value::Null | Value::Bool(false) => OFF,
-        Value::String(text) if text.is_empty() || text == "false" => OFF,
-        Value::String(text) if text == "true" => ON,
+        Value::Null | Value::Bool(false) => FONT_LIGATURES_OFF,
+        Value::String(text) if text.is_empty() || text == "false" => FONT_LIGATURES_OFF,
+        Value::String(text) if text == "true" => FONT_LIGATURES_ON,
         Value::String(text) => text,
-        Value::Number(number) if number.as_f64() == Some(0.) => OFF,
-        _ => ON,
+        Value::Number(number) if number.as_f64() == Some(0.) => FONT_LIGATURES_OFF,
+        _ => FONT_LIGATURES_ON,
     }
 }
 
+/// editorOptions.ts `boolean`: the string `"false"` is false, any other value is JavaScript's `Boolean(value)`.
+/// shortcut: an unset option and an explicit `null` are both the default, upstream makes `null` false.
 fn boolean(value: &Value, default: bool) -> bool {
     match value {
         Value::Null => default,

@@ -85,7 +85,7 @@ fn font_feature_settings_are_parsed_like_css() {
 /// rscode#421: editorOptions.ts `EditorFontLigatures`: the editor shapes its text with `editor.fontLigatures`, `liga`
 /// and `calt` off by default and for `false`, on for `true`, a string as the CSS property, a `[lang]` block over it.
 #[gpui::test]
-fn the_code_editor_shapes_text_with_editor_font_ligatures(cx: &mut gpui::TestAppContext) {
+fn editor_font_ligatures_resolves_like_upstream(cx: &mut gpui::TestAppContext) {
     use crate::workbench::editor_options::FONT_LIGATURES;
     let app_root = std::path::Path::new(env!("VSCODE_SRC")).to_path_buf();
     let themes = exthost::scan::scan_extension(&app_root.join("extensions/theme-defaults"), true).unwrap();
