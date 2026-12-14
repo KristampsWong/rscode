@@ -74,6 +74,9 @@ pub(super) const FIND_LOOP: EditorOption<bool> = EditorOption { key: "editor.fin
 pub(super) const FIND_SEED_SEARCH_STRING_FROM_SELECTION: EditorOption<&str> = EditorOption { key: "editor.find.seedSearchStringFromSelection", validate: |value| find_string_set(value, "always", &["never", "always", "selection"]) };
 pub(super) const FOLDING: EditorOption<bool> = EditorOption { key: "editor.folding", validate: |value| boolean(value, true) };
 pub(super) const FONT_FAMILY: EditorOption<String> = EditorOption { key: "editor.fontFamily", validate: |value| string(value, DEFAULT_FONT_FAMILY) };
+/// `EditorFontLigatures.validate`: the CSS `font-feature-settings` of the editor's text, `liga` and `calt` off unless
+/// a truthy value or `"true"` turns them on, any other string the property itself; as GPUI's font features.
+pub(super) const FONT_LIGATURES: EditorOption<gpui::FontFeatures> = EditorOption { key: "editor.fontLigatures", validate: |value| super::editor_view::font_info::font_feature_settings(font_ligatures(value)) };
 /// `EditorFontSize.validate`: 0 is the default, else clamped to 6 to 100.
 pub(super) const FONT_SIZE: EditorOption<f32> = EditorOption { key: "editor.fontSize", validate: |value| match float(value, DEFAULT_FONT_SIZE as f64) { 0. => DEFAULT_FONT_SIZE, size => size.clamp(6., 100.) as f32 } };
 /// `EditorFontWeight.validate`: "normal" (400), "bold" (700), else a number clamped to 1 to 1000; anything else is "normal".
@@ -160,6 +163,20 @@ pub(super) const WORD_WRAP_INDICATOR: EditorOption<bool> = EditorOption { key: "
 
 /// editorOptions.ts `boolean`: the string `"false"` is false, any other value is JavaScript's `Boolean(value)`.
 /// shortcut: an unset option and an explicit `null` are both the default, upstream makes `null` false.
+/// `EditorFontLigatures.validate`: `EditorFontLigatures.OFF` when undefined, `"false"`, empty or falsy.
+fn font_ligatures(value: &Value) -> &str {
+    const OFF: &str = r#""liga" off, "calt" off"#;
+    const ON: &str = r#""liga" on, "calt" on"#;
+    match value {
+        Value::Null | Value::Bool(false) => OFF,
+        Value::String(text) if text.is_empty() || text == "false" => OFF,
+        Value::String(text) if text == "true" => ON,
+        Value::String(text) => text,
+        Value::Number(number) if number.as_f64() == Some(0.) => OFF,
+        _ => ON,
+    }
+}
+
 fn boolean(value: &Value, default: bool) -> bool {
     match value {
         Value::Null => default,
