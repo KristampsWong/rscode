@@ -3,9 +3,9 @@
 //! weight from `editor.fontWeight` and its OpenType features from `editor.fontLigatures`.
 
 use std::collections::HashMap;
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{LazyLock, Mutex};
 
-use gpui::{FontFeatures, FontWeight, Window, font};
+use gpui::{FontFeatureTag, FontFeatures, FontWeight, Window, font};
 
 use super::EDITOR_FONT;
 use crate::editor::OpenEditor;
@@ -169,13 +169,14 @@ pub(in crate::workbench) const FONT_LIGATURES_ON: &str = r#""liga" on, "calt" on
 
 /// `editor.fontLigatures` as fontInfo.ts `fontFeatureSettings` takes it, the CSS `font-feature-settings` of the
 /// editor's text (`normal | [<string> [<integer [0,∞]> | on | off]?]#`), as the OpenType features GPUI shapes with: a
-/// tag is 4 printable ASCII characters, its value 1 when left out, and of a tag given twice the last counts. `normal`,
+/// tag is 4 printable ASCII characters (one that is not 4 ASCII letters or digits names no feature and is skipped), its
+/// value 1 when left out, and of a tag given twice the last counts. `normal`,
 /// and a value the property rejects, leave the font's own features (CSS drops the declaration). Parsed once per value;
 /// `EditorFontLigatures.OFF` and `ON`, the value of every editor that leaves the setting a boolean, without a lock or a
 /// hash, as the text area reads it on each frame (docs/performance.md, rule 3).
 pub(in crate::workbench) fn font_feature_settings(settings: &str) -> FontFeatures {
-    static OFF: LazyLock<FontFeatures> = LazyLock::new(|| FontFeatures(Arc::new(parse_font_feature_settings(FONT_LIGATURES_OFF).unwrap_or_default())));
-    static ON: LazyLock<FontFeatures> = LazyLock::new(|| FontFeatures(Arc::new(parse_font_feature_settings(FONT_LIGATURES_ON).unwrap_or_default())));
+    static OFF: LazyLock<FontFeatures> = LazyLock::new(|| FontFeatures::new(parse_font_feature_settings(FONT_LIGATURES_OFF).unwrap_or_default()));
+    static ON: LazyLock<FontFeatures> = LazyLock::new(|| FontFeatures::new(parse_font_feature_settings(FONT_LIGATURES_ON).unwrap_or_default()));
     static PARSED: LazyLock<Mutex<HashMap<String, FontFeatures>>> = LazyLock::new(Mutex::default);
     match settings {
         FONT_LIGATURES_OFF => return OFF.clone(),
@@ -186,14 +187,14 @@ pub(in crate::workbench) fn font_feature_settings(settings: &str) -> FontFeature
     if let Some(features) = parsed.get(settings) {
         return features.clone();
     }
-    let features = FontFeatures(Arc::new(parse_font_feature_settings(settings).unwrap_or_default()));
+    let features = FontFeatures::new(parse_font_feature_settings(settings).unwrap_or_default());
     parsed.insert(settings.to_owned(), features.clone());
     features
 }
 
-fn parse_font_feature_settings(settings: &str) -> Option<Vec<(String, u32)>> {
+fn parse_font_feature_settings(settings: &str) -> Option<Vec<(FontFeatureTag, u32)>> {
     let mut rest = settings.trim();
-    let mut features: Vec<(String, u32)> = Vec::new();
+    let mut features: Vec<(FontFeatureTag, u32)> = Vec::new();
     if rest.eq_ignore_ascii_case("normal") {
         return Some(features);
     }
@@ -212,8 +213,12 @@ fn parse_font_feature_settings(settings: &str) -> Option<Vec<(String, u32)>> {
             value if value.eq_ignore_ascii_case("off") => 0,
             value => value.parse().ok()?,
         };
-        features.retain(|(other, _)| other != tag);
-        features.push((tag.to_owned(), value));
+        // CSS accepts any 4 printable characters; a tag that is not 4 ASCII letters or digits names no OpenType
+        // feature, so it shapes nothing while the rest of the declaration still counts.
+        if let Ok(tag) = tag.parse::<FontFeatureTag>() {
+            features.retain(|(other, _)| *other != tag);
+            features.push((tag, value));
+        }
         match next {
             Some(next) => rest = next.trim_start(),
             None => return Some(features),

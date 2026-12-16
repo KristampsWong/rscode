@@ -68,15 +68,16 @@ fn the_code_editor_draws_with_the_configured_font(cx: &mut gpui::TestAppContext)
 }
 
 /// fontInfo.ts `fontFeatureSettings` is CSS `font-feature-settings`: each quoted 4-character tag with `on`, `off`, an
-/// integer or nothing (1), the last of a tag winning; `normal` or a value CSS rejects keeps the font's own features.
+/// integer or nothing (1), the last of a tag winning; `normal` or a value CSS rejects keeps the font's own features, and
+/// a tag CSS accepts that is not 4 ASCII letters or digits names no feature.
 #[test]
 fn font_feature_settings_are_parsed_like_css() {
     let features = |settings: &str| font_feature_settings(settings).tag_value_list().to_vec();
-    let tags = |list: &[(&str, u32)]| list.iter().map(|(tag, value)| (tag.to_string(), *value)).collect::<Vec<_>>();
+    let tags = |list: &[(&str, u32)]| list.iter().map(|(tag, value)| (tag.parse::<gpui::FontFeatureTag>().unwrap(), *value)).collect::<Vec<_>>();
     assert_eq!(features(r#""liga" off, "calt" off"#), tags(&[("liga", 0), ("calt", 0)]));
     assert_eq!(features("'calt' off, 'cv01'"), tags(&[("calt", 0), ("cv01", 1)]));
     assert_eq!(features(" 'ss01' 2,'zero' ON , 'ss01' Off "), tags(&[("zero", 1), ("ss01", 0)]));
-    assert_eq!(features("'a,bc', 'liga' 3"), tags(&[("a,bc", 1), ("liga", 3)]));
+    assert_eq!(features("'a,bc', 'liga' 3"), tags(&[("liga", 3)]), "a tag that names no OpenType feature is skipped");
     for rejected in ["normal", "", "liga", "'liga' maybe", "'liga' -1", "'liga' 1.5", "'ligature' on", "'liga' on,", "'liga"] {
         assert_eq!(features(rejected), [], "{rejected:?}");
     }
@@ -103,7 +104,7 @@ fn editor_font_ligatures_resolves_like_upstream(cx: &mut gpui::TestAppContext) {
         workbench
     });
     cx.run_until_parked();
-    let tags = |list: &[(&str, u32)]| list.iter().map(|(tag, value)| (tag.to_string(), *value)).collect::<Vec<_>>();
+    let tags = |list: &[(&str, u32)]| list.iter().map(|(tag, value)| (tag.parse::<gpui::FontFeatureTag>().unwrap(), *value)).collect::<Vec<_>>();
     let off = tags(&[("liga", 0), ("calt", 0)]);
     let on = tags(&[("liga", 1), ("calt", 1)]);
     let cases = [
