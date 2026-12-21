@@ -113,10 +113,53 @@ fn the_code_editor_draws_with_the_configured_font(cx: &mut gpui::TestAppContext)
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-/// rscode#1422: `editor.fontFamily`'s installed families after the first reach the editor's text as GPUI fallbacks.
+/// rscode#1422: `editor.fontFamily`'s installed families after the first reach the editor's font as GPUI fallbacks, and
+/// the element styles carry them.
+#[gpui::test]
+fn the_editor_font_keeps_the_fallback_families_of_the_setting(cx: &mut gpui::TestAppContext) {
+    let app_root = std::path::Path::new(env!("VSCODE_SRC")).to_path_buf();
+    let themes = exthost::scan::scan_extension(&app_root.join("extensions/theme-defaults"), true).unwrap();
+    let theme = crate::theme::load_theme(&[themes], "Dark Modern").unwrap();
+    let dir = std::env::temp_dir().join(format!("code-gpui-editor-fallbacks-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("User")).unwrap();
+    std::fs::write(dir.join("User/settings.json"), "{}").unwrap();
+    std::fs::write(dir.join("a.txt"), "a\n").unwrap();
+    let settings = config::service::Settings::load(config::registry::Registry::with_extensions(&[]), dir.join("User"), None);
+    let settings = std::sync::Arc::new(std::sync::Mutex::new(settings));
+    let host = crate::host_sync::HostSync::new(std::sync::mpsc::channel().0);
+    let (workbench, cx) = cx.add_window_view(|window, cx| {
+        let mut workbench = Workbench::new(theme, app_root, None, crate::languages::Languages::new(&[]), settings, host, cx);
+        workbench.open_file(dir.join("a.txt"), true, window, cx);
+        workbench
+    });
+    cx.run_until_parked();
+    workbench.update_in(cx, |workbench, window, _| {
+        // Two installed families of this machine, whatever fonts it has.
+        let mut installed: Vec<String> = Vec::new();
+        for name in window.text_system().all_font_names() {
+            if installed.len() < 2 && installed_family(window, &name).is_some_and(|family| !installed.iter().any(|known| known.eq_ignore_ascii_case(&family))) {
+                installed.push(installed_family(window, &name).unwrap());
+            }
+        }
+        let [first, second] = installed.as_slice() else { return };
+        workbench.update_setting("editor.fontFamily", serde_json::json!(format!("'{first}', '{second}'")));
+        let font = workbench.global_editor_font(window);
+        let fallbacks = font.fallbacks.expect("the second family of the list is a fallback").fallback_list();
+        assert_eq!(font.family, intern(first));
+        assert!(fallbacks.iter().any(|family| family.eq_ignore_ascii_case(second)), "{fallbacks:?}");
+        let editor_font = workbench.editor_font(workbench.editors.active().unwrap(), window);
+        assert_eq!(editor_font.fallbacks, font.fallbacks);
+        assert_eq!(workbench.editor_metrics(workbench.editors.active().unwrap(), window).font_fallbacks, font.fallbacks);
+    });
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// The element's text style takes the fallbacks (`Styled` has no setter of its own).
 #[test]
-fn the_editor_passes_its_fallback_families_to_the_text_style() {
-    let fallbacks: &'static FontFallbacks = Box::leak(Box::new(FontFallbacks::from_fonts(vec!["Symbols Nerd Font Mono".to_owned()])));
+fn the_fallbacks_style_an_element() {
+    let fallbacks: &'static FontFallbacks = intern_fallbacks(FontFallbacks::from_fonts(vec!["Symbols Nerd Font Mono".to_owned()]));
+    assert!(std::ptr::eq(fallbacks, intern_fallbacks(FontFallbacks::from_fonts(vec!["Symbols Nerd Font Mono".to_owned()]))), "an equal list is interned once");
     let mut styled = gpui::div().font_fallbacks(Some(fallbacks));
     assert_eq!(styled.text_style().font_fallbacks.as_ref(), Some(fallbacks));
     let mut plain = gpui::div().font_fallbacks(None);
