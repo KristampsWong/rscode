@@ -5,7 +5,7 @@ use super::*;
 #[test]
 fn the_line_height_follows_the_font_size_like_upstream() {
     let golden = if cfg!(target_os = "macos") { 1.5 } else { 1.35 };
-    assert_eq!(bare_font_info(EDITOR_FONT, gpui::FontWeight::NORMAL, 12., 0., 1.), EditorFont { family: EDITOR_FONT, weight: gpui::FontWeight::NORMAL, size: 12., line_height: (12. * golden as f32).round() });
+    assert_eq!(bare_font_info(EDITOR_FONT, gpui::FontWeight::NORMAL, 12., 0., 1.), EditorFont { family: EDITOR_FONT, fallbacks: None, weight: gpui::FontWeight::NORMAL, size: 12., line_height: (12. * golden as f32).round() });
     assert_eq!(bare_font_info(EDITOR_FONT, gpui::FontWeight::NORMAL, 13.5, 1.6, 1.).line_height, 22.);
     assert_eq!(bare_font_info(EDITOR_FONT, gpui::FontWeight::NORMAL, 12., 30., 1.).line_height, 30.);
     assert_eq!(bare_font_info(EDITOR_FONT, gpui::FontWeight::NORMAL, 6., 1., 1.).line_height, 8.);
@@ -107,8 +107,18 @@ fn the_code_editor_draws_with_the_configured_font(cx: &mut gpui::TestAppContext)
         let metrics = workbench.editor_metrics(workbench.editors.active().unwrap(), window);
         assert_eq!((metrics.font_size, metrics.line_height, metrics.font_weight), (13.5, 24., gpui::FontWeight(300.)));
         assert!(MONOSPACE_FAMILIES.contains(&metrics.font_family) || metrics.font_family == EDITOR_FONT, "{}", metrics.font_family);
-        assert_eq!(workbench.global_editor_font(window), EditorFont { family: metrics.font_family, weight: gpui::FontWeight::BOLD, size: 13.5, line_height: golden });
+        assert_eq!(workbench.global_editor_font(window), EditorFont { family: metrics.font_family, fallbacks: metrics.font_fallbacks, weight: gpui::FontWeight::BOLD, size: 13.5, line_height: golden });
         assert_eq!(workbench.global_editor_font_info().line_height, golden);
     });
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// rscode#1422: `editor.fontFamily`'s installed families after the first reach the editor's text as GPUI fallbacks.
+#[test]
+fn the_editor_passes_its_fallback_families_to_the_text_style() {
+    let fallbacks: &'static FontFallbacks = Box::leak(Box::new(FontFallbacks::from_fonts(vec!["Symbols Nerd Font Mono".to_owned()])));
+    let mut styled = gpui::div().font_fallbacks(Some(fallbacks));
+    assert_eq!(styled.text_style().font_fallbacks.as_ref(), Some(fallbacks));
+    let mut plain = gpui::div().font_fallbacks(None);
+    assert_eq!(plain.text_style().font_fallbacks, None);
 }

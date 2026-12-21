@@ -10,6 +10,7 @@ use gpui::{Context, Div, MouseButton, Rgba, ScrollEvent, StyledText, Window, div
 use serde_json::{Value, json};
 
 use super::diff_editor_view::{char_ranges_with, diagonal_fill};
+use super::font_info::EditorFontStyled as _;
 use super::{EditorMetrics, Workbench};
 use crate::commands::Outcome;
 use crate::diff_editor::{Side, ZoneSide};
@@ -1154,6 +1155,7 @@ impl Workbench {
             .relative()
             .overflow_hidden()
             .font_family(metrics.font_family)
+            .font_fallbacks(metrics.font_fallbacks)
             .font_weight(metrics.font_weight)
             .text_size(px(metrics.font_size))
             .line_height(px(line_height))

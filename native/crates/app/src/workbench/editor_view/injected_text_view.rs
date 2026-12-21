@@ -15,6 +15,7 @@ use crate::editor::{OpenEditor, expand_tabs, graphemes, is_rtl_char, line_overfl
 pub(super) fn editor_font_key(metrics: &EditorMetrics) -> u64 {
     let mut hasher = DefaultHasher::new();
     metrics.font_family.hash(&mut hasher);
+    metrics.font_fallbacks.map(|fallbacks| fallbacks.fallback_list()).hash(&mut hasher);
     metrics.font_weight.0.to_bits().hash(&mut hasher);
     metrics.font_size.to_bits().hash(&mut hasher);
     metrics.char_width.to_bits().hash(&mut hasher);
@@ -200,7 +201,7 @@ pub(super) fn measure_line_text_x(
     if char_count == 0 || metrics.char_width <= 0. {
         return Rc::from(vec![0.; char_count + 1]);
     }
-    let base_font = Font { weight: metrics.font_weight, ..font(metrics.font_family) };
+    let base_font = Font { weight: metrics.font_weight, fallbacks: metrics.font_fallbacks.cloned(), ..font(metrics.font_family) };
     let font_size = px(metrics.font_size);
     let mut text_x = vec![0.0f32; char_count + 1];
 
