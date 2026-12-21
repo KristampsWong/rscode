@@ -159,6 +159,11 @@ impl Registry {
         }
         if !cfg!(target_os = "macos") {
             settings.extend(windows_and_linux_settings());
+            apply_platform_font_defaults(&mut settings);
+            // desktop.contribution.ts: `isMacintosh ? 'off' : 'on'`, and the macOS dump holds the 'off'.
+            if let Some(schema) = settings.get_mut("window.openWithoutArgumentsInNewWindow") {
+                schema["default"] = json!("on");
+            }
         }
         // externalTerminal.contribution.ts: the external terminal settings default to the platform's terminal.
         for (key, default) in [
@@ -570,11 +575,8 @@ impl Registry {
         if let Some(model) = &self.cached_default_model {
             return (**model).clone();
         }
-        let mut model = ConfigurationModel::default();
-        for key in self.keys.iter() {
-            model.set_value(key, self.properties[key].default.clone());
-        }
-        model
+        // configurations.ts resetConfigurationModel uses Object.keys. insert already keeps this list unique.
+        ConfigurationModel::from_unique_keys(&self.keys, |key| self.properties[key].default.clone())
     }
 
     /// Precomputed `config.*` context keys for `default_model()`, when cached.
@@ -645,6 +647,33 @@ fn windows_and_linux_settings() -> Map<String, Value> {
     settings
 }
 
+/// The font defaults of the platform: fontInfo.ts `EDITOR_FONT_DEFAULTS` (`DEFAULT_WINDOWS_FONT_FAMILY`,
+/// `DEFAULT_LINUX_FONT_FAMILY`, size 14 off macOS) and terminalConfiguration.ts `defaultTerminalFontSize`. The macOS
+/// dump in core-settings.json has Menlo and 12.
+fn platform_font_defaults() -> [(&'static str, Value); 3] {
+    let family = if cfg!(windows) { "Consolas, 'Courier New', monospace" } else { "'Droid Sans Mono', monospace" };
+    [("editor.fontFamily", json!(family)), ("editor.fontSize", json!(14)), ("terminal.integrated.fontSize", json!(14))]
+}
+
+/// Replaces the macOS font defaults of the dump, in each setting and in the copy `notebook.editorOptionsCustomizations`
+/// holds of the editor ones.
+fn apply_platform_font_defaults(settings: &mut Map<String, Value>) {
+    fn set(schema: &mut Value, default: &Value) {
+        schema["default"] = default.clone();
+        if schema.get("defaultDefaultValue").is_some() {
+            schema["defaultDefaultValue"] = default.clone();
+        }
+    }
+    for (key, default) in platform_font_defaults() {
+        if let Some(schema) = settings.get_mut(key) {
+            set(schema, &default);
+        }
+        if let Some(schema) = settings.get_mut("notebook.editorOptionsCustomizations").and_then(|schema| schema.pointer_mut("/allOf/0/properties")).and_then(|properties| properties.get_mut(key)) {
+            set(schema, &default);
+        }
+    }
+}
+
 /// `getDefaultValue(type)`.
 fn js_truthy(value: &Value) -> bool {
     match value {
@@ -676,12 +705,38 @@ fn default_for_type(type_: &Value) -> Value {
 mod tests {
     use super::*;
 
+    // fontInfo.ts `EDITOR_FONT_DEFAULTS` and terminalConfiguration.ts `defaultTerminalFontSize`: Menlo 12 on macOS only.
+    #[test]
+    fn the_font_defaults_follow_the_platform() {
+        let registry = Registry::with_extensions(&[]);
+        let default = |key: &str| registry.properties[key].default_default.clone().unwrap();
+        let (family, size) = if cfg!(target_os = "macos") {
+            ("Menlo, Monaco, 'Courier New', monospace", 12)
+        } else if cfg!(windows) {
+            ("Consolas, 'Courier New', monospace", 14)
+        } else {
+            ("'Droid Sans Mono', monospace", 14)
+        };
+        assert_eq!((default("editor.fontFamily"), default("editor.fontSize"), default("terminal.integrated.fontSize")), (json!(family), json!(size), json!(size)));
+        let notebook = &registry.properties["notebook.editorOptionsCustomizations"].schema["allOf"][0]["properties"];
+        assert_eq!((&notebook["editor.fontFamily"]["default"], &notebook["editor.fontSize"]["default"]), (&json!(family), &json!(size)));
+    }
+
     #[test]
     fn the_unc_settings_are_registered_only_on_windows_and_restrict_by_default() {
         let registry = Registry::with_extensions(&[]);
         assert_eq!(registry.properties.contains_key("security.allowedUNCHosts"), cfg!(windows));
         assert_eq!(windows_settings()["security.restrictUNCAccess"]["default"], json!(true));
         assert_eq!(windows_settings()["security.allowedUNCHosts"]["default"], json!([]));
+    }
+
+    /// desktop.contribution.ts: `window.openWithoutArgumentsInNewWindow` defaults to `isMacintosh ? 'off' : 'on'`; on
+    /// Linux a second launch without arguments (the dock's New Window) must open a window, not focus the last one.
+    #[test]
+    fn a_second_launch_without_arguments_opens_a_window_except_on_macos() {
+        let registry = Registry::with_extensions(&[]);
+        let expected = if cfg!(target_os = "macos") { "off" } else { "on" };
+        assert_eq!(registry.properties["window.openWithoutArgumentsInNewWindow"].default, json!(expected));
     }
 
     #[test]
@@ -758,6 +813,29 @@ mod tests {
         let properties = json!({ "app": { "type": "string", "default": "a", "scope": "application" }, "win": { "type": "string", "default": "a" } });
         let registry = registry(properties, &[json!({ "app": "b", "win": "b" })]);
         assert_eq!((&registry.property("app").unwrap().default, &registry.property("win").unwrap().default), (&json!("a"), &json!("b")));
+    }
+
+    #[test]
+    fn default_model_matches_set_value_in_registration_order() {
+        let mut registry = Registry::default();
+        registry.register_core_properties(&json!({
+            "z": { "default": 1 },
+            "z.child": { "default": 2 },
+            "editor.tabSize": { "default": 4 },
+            "[rust][js]": { "default": { "editor.tabSize": 2 } },
+            "[rust]": { "default": { "editor.tabSize": 3 } }
+        }));
+        registry.register_core_properties(&json!({ "z": { "default": 5 } }));
+        registry.finish();
+        let mut reference = ConfigurationModel::default();
+        for key in registry.keys() {
+            reference.set_value(key, registry.properties[key].default.clone());
+        }
+        let model = registry.default_model();
+        assert_eq!(model.to_json().to_string(), reference.to_json().to_string());
+        assert_eq!(model.get_value(Some("z")), Some(json!(5)));
+        assert_eq!(model.get_value(Some("z.child")), None);
+        assert_eq!(model.get_override_value(Some("editor.tabSize"), "rust"), Some(json!(3)));
     }
 
     /// configurations.test.ts `DefaultConfiguration` cases without events: the port builds the registry once per

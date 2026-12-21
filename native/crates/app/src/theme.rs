@@ -111,6 +111,8 @@ pub struct ColorThemeEntry {
     pub kind: ThemeKind,
     pub extension_id: String,
     path: PathBuf,
+    /// The theme's name in the Zed theme family file at `path`.
+    zed_theme: Option<String>,
     extension_colors: Arc<ExtensionColors>,
 }
 
@@ -135,7 +137,10 @@ impl ColorThemeEntry {
     fn load_uncached(&self) -> anyhow::Result<Theme> {
         let (mut colors, mut token_colors) = (HashMap::new(), Vec::new());
         let (mut semantic_rules, mut file_semantic_highlighting) = (Vec::new(), false);
-        read_colors(&self.path, &mut colors, &mut token_colors, &mut semantic_rules, &mut file_semantic_highlighting)?;
+        match &self.zed_theme {
+            Some(name) => read_zed_colors(&self.path, name, &mut colors, &mut token_colors)?,
+            None => read_colors(&self.path, &mut colors, &mut token_colors, &mut semantic_rules, &mut file_semantic_highlighting)?,
+        }
         let semantic = SemanticTheme::new(TokenClassificationRegistry::new(), self.kind, semantic_rules.clone(), Vec::new(), &[]);
         let mut theme = Theme {
             kind: self.kind,
@@ -174,7 +179,8 @@ pub fn color_themes(extensions: &[ScannedExtension]) -> anyhow::Result<Vec<Color
                 other => bail!("theme {settings_id}: unknown ui theme {other}"),
             };
             let description = theme["description"].as_str().map(str::to_owned);
-            entries.push(ColorThemeEntry { settings_id, label, description, kind, extension_id: extension.id.clone(), path: extension.location.join(path), extension_colors: extension_colors.clone() });
+            let zed_theme = theme[exthost::zed_manifest::THEME_KEY].as_str().map(str::to_owned);
+            entries.push(ColorThemeEntry { settings_id, label, description, kind, extension_id: extension.id.clone(), path: extension.location.join(path), zed_theme, extension_colors: extension_colors.clone() });
         }
     }
     Ok(entries)
@@ -252,6 +258,18 @@ fn read_colors(path: &Path, colors: &mut HashMap<String, Rgba>, token_colors: &m
             &[&path.display().to_string()],
         )),
     }
+    Ok(())
+}
+
+/// A theme of a Zed theme family file, converted (`crate::zed_theme::color_theme`).
+fn read_zed_colors(path: &Path, name: &str, colors: &mut HashMap<String, Rgba>, token_colors: &mut Vec<Value>) -> anyhow::Result<()> {
+    let document = crate::zed_theme::color_theme(path, name)?;
+    for (key, value) in document["colors"].as_object().into_iter().flatten() {
+        if let Some(color) = value.as_str().and_then(parse_hex) {
+            colors.insert(key.clone(), color);
+        }
+    }
+    token_colors.extend(document["tokenColors"].as_array().into_iter().flatten().cloned());
     Ok(())
 }
 
@@ -562,6 +580,11 @@ impl Theme {
     /// `ColorThemeData.getColorCustomization`: the user's settings set the color.
     fn customizes(&self, key: &str) -> bool {
         matches!(self.custom_colors.get(key), Some(Some(_)))
+    }
+
+    /// colorExtensionPoint.ts: reloads the `contributes.colors` defaults from the running extensions.
+    pub fn set_extension_colors(&mut self, extensions: &[ScannedExtension]) {
+        self.extension_colors = Arc::new(extension_colors(extensions));
     }
 
     /// `ColorThemeData.setCustomColors` and `setCustomTokenColors`: the settings' values, then those of every
@@ -1264,6 +1287,8 @@ fn registry_default(key: &str, kind: ThemeKind) -> ColorValue {
         "scmGraph.historyItemHoverDefaultLabelForeground" => (Key("foreground"), Key("foreground"), Key("foreground")),
         "scmGraph.historyItemHoverDefaultLabelBackground" => (Key("badge.background"), Key("badge.background"), Key("badge.background")),
         "scmGraph.historyItemHoverLabelForeground" => (Key("panel.background"), Key("panel.background"), Key("panel.background")),
+        "scmGraph.historyItemHoverAdditionsForeground" => (Hex("#81B88B"), Hex("#587C0C"), Hex("#A1E3AD")),
+        "scmGraph.historyItemHoverDeletionsForeground" => (Hex("#C74E39"), Hex("#AD0707"), Hex("#C74E39")),
         "scmGraph.foreground1" => (Hex("#FFB000"), Hex("#FFB000"), Hex("#FFB000")),
         "scmGraph.foreground2" => (Hex("#DC267F"), Hex("#DC267F"), Hex("#DC267F")),
         "scmGraph.foreground3" => (Hex("#994F00"), Hex("#994F00"), Hex("#994F00")),
@@ -1528,6 +1553,8 @@ fn hc_light_default(key: &str) -> ColorValue {
         "scmGraph.historyItemHoverDefaultLabelForeground" => Key("foreground"),
         "scmGraph.historyItemHoverDefaultLabelBackground" => Key("badge.background"),
         "scmGraph.historyItemHoverLabelForeground" => Key("panel.background"),
+        "scmGraph.historyItemHoverAdditionsForeground" => Hex("#374E06"),
+        "scmGraph.historyItemHoverDeletionsForeground" => Hex("#AD0707"),
         "scmGraph.foreground1" => Hex("#FFB000"),
         "scmGraph.foreground2" => Hex("#DC267F"),
         "scmGraph.foreground3" => Hex("#994F00"),
