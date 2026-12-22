@@ -309,11 +309,12 @@ pub(in crate::workbench) const FONT_LIGATURES_ON: &str = r#""liga" on, "calt" on
 /// `editor.fontLigatures` as fontInfo.ts `fontFeatureSettings` takes it, the CSS `font-feature-settings` of the
 /// editor's text (`normal | [<string> [<integer [0,∞]> | on | off]?]#`), as the OpenType features GPUI shapes with: a
 /// tag is 4 printable ASCII characters (one that is not 4 ASCII letters or digits names no feature and is skipped), its
-/// value 1 when left out, and of a tag given twice the last counts. `normal`,
-/// and a value the property rejects, leave the font's own features (CSS drops the declaration). Parsed once per value;
+/// value 1 when left out, and of a tag given twice the last counts; a comment outside a quoted tag is a token boundary.
+/// `normal`, and a value the property rejects, leave the font's own features (CSS drops the declaration). Parsed once per value;
 /// `EditorFontLigatures.OFF` and `ON`, the value of every editor that leaves the setting a boolean, without a lock or a
 /// hash, as the text area reads it on each frame (docs/performance.md, rule 3).
 pub(in crate::workbench) fn font_feature_settings(settings: &str) -> FontFeatures {
+    const PARSED_CAPACITY: usize = 32;
     static OFF: LazyLock<FontFeatures> = LazyLock::new(|| FontFeatures::new(parse_font_feature_settings(FONT_LIGATURES_OFF).unwrap_or_default()));
     static ON: LazyLock<FontFeatures> = LazyLock::new(|| FontFeatures::new(parse_font_feature_settings(FONT_LIGATURES_ON).unwrap_or_default()));
     static PARSED: LazyLock<Mutex<HashMap<String, FontFeatures>>> = LazyLock::new(Mutex::default);
@@ -327,14 +328,20 @@ pub(in crate::workbench) fn font_feature_settings(settings: &str) -> FontFeature
         return features.clone();
     }
     let features = FontFeatures::new(parse_font_feature_settings(settings).unwrap_or_default());
+    // Every string the setting has held, the rejected ones too: bounded, as a settings file edited live passes through
+    // many. Only the insert pays for it; a cleared value is parsed again on its next read.
+    if parsed.len() >= PARSED_CAPACITY {
+        parsed.clear();
+    }
     parsed.insert(settings.to_owned(), features.clone());
     features
 }
 
 fn parse_font_feature_settings(settings: &str) -> Option<Vec<(FontFeatureTag, u32)>> {
-    let mut rest = settings.trim();
     let mut features: Vec<(FontFeatureTag, u32)> = Vec::new();
-    if rest.eq_ignore_ascii_case("normal") {
+    let mut rest = skip_space_and_comments(settings);
+    let (word, after) = css_token(rest);
+    if word.eq_ignore_ascii_case("normal") && skip_space_and_comments(after).is_empty() {
         return Some(features);
     }
     loop {
@@ -344,9 +351,8 @@ fn parse_font_feature_settings(settings: &str) -> Option<Vec<(FontFeatureTag, u3
         if tag.len() != 4 || !tag.bytes().all(|byte| (0x20..=0x7e).contains(&byte)) {
             return None;
         }
-        rest = &rest[close + 1..];
-        let (value, next) = rest.split_once(',').map_or((rest, None), |(value, next)| (value, Some(next)));
-        let value = match value.trim() {
+        let (value, after) = css_token(skip_space_and_comments(&rest[close + 1..]));
+        let value = match value {
             "" => 1,
             value if value.eq_ignore_ascii_case("on") => 1,
             value if value.eq_ignore_ascii_case("off") => 0,
@@ -358,11 +364,30 @@ fn parse_font_feature_settings(settings: &str) -> Option<Vec<(FontFeatureTag, u3
             features.retain(|(other, _)| *other != tag);
             features.push((tag, value));
         }
-        match next {
-            Some(next) => rest = next.trim_start(),
-            None => return Some(features),
+        rest = skip_space_and_comments(after);
+        match rest.strip_prefix(',') {
+            Some(next) => rest = skip_space_and_comments(next),
+            None if rest.is_empty() => return Some(features),
+            None => return None,
         }
     }
+}
+
+/// CSS Syntax 4.3.2: a comment is a token boundary, skipped with the whitespace around it; one left open runs to the
+/// end. Only outside a quoted tag, whose contents are a CSS string.
+fn skip_space_and_comments(mut rest: &str) -> &str {
+    loop {
+        rest = rest.trim_start();
+        match rest.strip_prefix("/*") {
+            Some(comment) => rest = comment.find("*/").map_or("", |end| &comment[end + 2..]),
+            None => return rest,
+        }
+    }
+}
+
+/// The ident or number at the start of `rest`, up to whitespace, a comma or a comment, and what follows it.
+fn css_token(rest: &str) -> (&str, &str) {
+    rest.split_at(rest.find(|c: char| c.is_whitespace() || matches!(c, ',' | '/')).unwrap_or(rest.len()))
 }
 
 #[cfg(test)]

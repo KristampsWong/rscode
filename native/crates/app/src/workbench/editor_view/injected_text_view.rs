@@ -6,15 +6,17 @@ use std::hash::{Hash, Hasher};
 use std::ops::Range;
 use std::rc::Rc;
 
-use gpui::{AnyElement, Context, Div, Font, HighlightStyle, StyledText, TextRun, Window, div, font, prelude::*, px};
+use gpui::{AnyElement, Context, Div, Font, FontFeatures, HighlightStyle, StyledText, TextRun, Window, div, font, prelude::*, px};
 
 use super::{EditorMetrics, Workbench};
 use crate::editor::injected_text::{InjectionOwner, LineLayout};
 use crate::editor::{OpenEditor, expand_tabs, graphemes, is_rtl_char, line_overflow, push_drawn_char};
 
-pub(super) fn editor_font_key(metrics: &EditorMetrics) -> u64 {
+/// The font the cached glyph positions were measured with, `editor.fontLigatures` included: ligatures change advances.
+pub(super) fn editor_font_key(metrics: &EditorMetrics, features: &FontFeatures) -> u64 {
     let mut hasher = DefaultHasher::new();
     metrics.font_family.hash(&mut hasher);
+    features.hash(&mut hasher);
     metrics.font_weight.0.to_bits().hash(&mut hasher);
     metrics.font_size.to_bits().hash(&mut hasher);
     metrics.char_width.to_bits().hash(&mut hasher);
@@ -191,6 +193,7 @@ pub(super) fn measure_line_text_x(
     layout: &LineLayout,
     tab_size: usize,
     metrics: &EditorMetrics,
+    features: &FontFeatures,
     default_color: gpui::Hsla,
     runs: &[(Range<usize>, HighlightStyle)],
     stop_rendering_line_after: Option<usize>,
@@ -200,7 +203,8 @@ pub(super) fn measure_line_text_x(
     if char_count == 0 || metrics.char_width <= 0. {
         return Rc::from(vec![0.; char_count + 1]);
     }
-    let base_font = Font { weight: metrics.font_weight, ..font(metrics.font_family) };
+    // Shaped with the features the text area paints with (`editor.fontLigatures`), or the carets and hit-testing drift.
+    let base_font = Font { weight: metrics.font_weight, features: features.clone(), ..font(metrics.font_family) };
     let font_size = px(metrics.font_size);
     let mut text_x = vec![0.0f32; char_count + 1];
 
@@ -258,6 +262,7 @@ pub(super) fn shape_line(
     editor: &OpenEditor,
     line: usize,
     metrics: &EditorMetrics,
+    features: &FontFeatures,
     default_color: gpui::Hsla,
     runs: &[(Range<usize>, HighlightStyle)],
     stop_rendering_line_after: Option<usize>,
@@ -269,7 +274,7 @@ pub(super) fn shape_line(
         (text.clone(), document.indentation.tab_size)
     };
     let layout = editor.unshaped_line_layout(line);
-    let text_x = measure_line_text_x(&text, &layout, tab_size, metrics, default_color, runs, stop_rendering_line_after, window);
+    let text_x = measure_line_text_x(&text, &layout, tab_size, metrics, features, default_color, runs, stop_rendering_line_after, window);
     editor.store_shaped_line(line, text_x);
 }
 

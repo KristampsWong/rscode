@@ -121,6 +121,9 @@ fn font_feature_settings_are_parsed_like_css() {
     let features = |settings: &str| font_feature_settings(settings).tag_value_list().to_vec();
     let tags = |list: &[(&str, u32)]| list.iter().map(|(tag, value)| (tag.parse::<gpui::FontFeatureTag>().unwrap(), *value)).collect::<Vec<_>>();
     assert_eq!(features(r#""liga" off, "calt" off"#), tags(&[("liga", 0), ("calt", 0)]));
+    assert_eq!(features("'liga'/**/off"), tags(&[("liga", 0)]), "a comment is a token boundary");
+    assert_eq!(features("'liga' /*,*/ off, 'calt' on"), tags(&[("liga", 0), ("calt", 1)]), "a comma in a comment splits nothing");
+    assert_eq!(features("/* x */ 'li/*' 2, 'liga' /**/ 3"), tags(&[("liga", 3)]), "a quoted tag is a string, not a comment");
     assert_eq!(features("'calt' off, 'cv01'"), tags(&[("calt", 0), ("cv01", 1)]));
     assert_eq!(features(" 'ss01' 2,'zero' ON , 'ss01' Off "), tags(&[("zero", 1), ("ss01", 0)]));
     assert_eq!(features("'a,bc', 'liga' 3"), tags(&[("liga", 3)]), "a tag that names no OpenType feature is skipped");

@@ -2253,29 +2253,31 @@ impl Workbench {
     }
 
     pub(super) fn shape_editor_model_line(&self, editor: &OpenEditor, line: usize, metrics: EditorMetrics, window: &mut Window) {
-        editor.set_shaped_context(injected_text_view::editor_font_key(&metrics), self.stop_rendering_line_after);
+        let features = self.editor_option(editor, &FONT_LIGATURES);
+        editor.set_shaped_context(injected_text_view::editor_font_key(&metrics, &features), self.stop_rendering_line_after);
         if !editor.needs_shaping(line) {
             return;
         }
         editor.document().tokens.tokenize_viewport(&editor.document().lines, line, line);
-        self.shape_unshaped_editor_line(editor, line, metrics, window);
+        self.shape_unshaped_editor_line(editor, line, metrics, &features, window);
     }
 
-    fn shape_unshaped_editor_line(&self, editor: &OpenEditor, line: usize, metrics: EditorMetrics, window: &mut Window) {
+    fn shape_unshaped_editor_line(&self, editor: &OpenEditor, line: usize, metrics: EditorMetrics, features: &gpui::FontFeatures, window: &mut Window) {
         let tab_size = editor.document().indentation.tab_size;
         let decorations = Self::decorations_on(editor, line..=line);
         let highlights = editor.document().tokens.highlights(&self.theme, &self.languages, &editor.document().lines, line, tab_size);
         let highlights = super::semantic_tokens::overlay_semantic_styles(highlights, &self.semantic_token_styles(editor, line, tab_size));
         let runs = text_decorations::overlay_text_decoration_styles(highlights, &self.text_decoration_styles(editor, &decorations, line, tab_size));
         let default_color = gpui::Hsla::from(self.color("editor.foreground"));
-        injected_text_view::shape_line(editor, line, &metrics, default_color, &runs, self.stop_rendering_line_after, window);
+        injected_text_view::shape_line(editor, line, &metrics, features, default_color, &runs, self.stop_rendering_line_after, window);
     }
 
     pub(super) fn shape_editor_lines_in_range(&self, editor: &OpenEditor, range: Range<usize>, metrics: EditorMetrics, window: &mut Window) {
         if range.is_empty() {
             return;
         }
-        editor.set_shaped_context(injected_text_view::editor_font_key(&metrics), self.stop_rendering_line_after);
+        let features = self.editor_option(editor, &FONT_LIGATURES);
+        editor.set_shaped_context(injected_text_view::editor_font_key(&metrics, &features), self.stop_rendering_line_after);
         let mut unshaped = Vec::new();
         let mut seen = None;
         for view_line in range {
@@ -2293,7 +2295,7 @@ impl Workbench {
         }
         editor.document().tokens.tokenize_viewport(&editor.document().lines, unshaped[0], *unshaped.last().expect("checked above"));
         for line in unshaped {
-            self.shape_unshaped_editor_line(editor, line, metrics, window);
+            self.shape_unshaped_editor_line(editor, line, metrics, &features, window);
         }
     }
 
