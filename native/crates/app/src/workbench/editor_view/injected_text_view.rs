@@ -365,4 +365,18 @@ mod tests {
         let (rendered, bytes, runs) = drawn_line(vec![(4..5, style)], "a\tb", &layout, 4);
         assert_eq!((rendered.as_str(), bytes, runs), ("a b", vec![0, 1, 2, 3], vec![(2..3, style)]));
     }
+
+    /// rscode#421: the cached glyph positions are keyed by `editor.fontLigatures` too, so a setting change shapes
+    /// the lines again; the same features keep the key, and the lines.
+    #[test]
+    fn the_shaped_line_key_follows_the_font_features() {
+        use super::super::LineNumbers;
+        use crate::workbench::editor_view::font_info::{FONT_LIGATURES_OFF, FONT_LIGATURES_ON, font_feature_settings};
+        let metrics = EditorMetrics { font_family: super::super::EDITOR_FONT, font_weight: gpui::FontWeight::NORMAL, font_size: 14., line_height: 19., char_width: 8.4, line_numbers: LineNumbers::On, line_numbers_width: 0., decorations_width: 0., glyph_margin: true };
+        let key = |settings: &str| editor_font_key(&metrics, &font_feature_settings(settings));
+        assert_eq!(key(FONT_LIGATURES_OFF), key(FONT_LIGATURES_OFF));
+        assert_eq!(key("'ss01' 2, 'calt' off"), key("'ss01' 2, 'calt' off"));
+        assert_ne!(key(FONT_LIGATURES_OFF), key(FONT_LIGATURES_ON));
+        assert_ne!(key(FONT_LIGATURES_OFF), key("'ss01' 2, 'calt' off"));
+    }
 }

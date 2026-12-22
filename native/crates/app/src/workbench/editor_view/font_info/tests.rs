@@ -132,6 +132,20 @@ fn font_feature_settings_are_parsed_like_css() {
     }
 }
 
+/// The parse cache of custom `editor.fontLigatures` strings stays bounded as a settings file edited live passes
+/// through many; each string still resolves to its features. `PARSED` is process-wide, so the strings are this test's
+/// own and the bound holds whatever other tests put there.
+#[test]
+fn custom_font_feature_settings_are_cached_within_a_bound() {
+    for value in 0..PARSED_CAPACITY as u32 * 2 + 1 {
+        let settings = format!("'ss01' {value}, /* parse cache bound */ 'zero'");
+        let expected = [("ss01".parse::<gpui::FontFeatureTag>().unwrap(), value), ("zero".parse().unwrap(), 1)];
+        assert_eq!(font_feature_settings(&settings).tag_value_list(), expected, "{settings:?}");
+        let cached = PARSED.lock().unwrap().len();
+        assert!(cached <= PARSED_CAPACITY, "{cached} cached after {settings:?}");
+    }
+}
+
 /// rscode#421: editorOptions.ts `EditorFontLigatures`: the editor shapes its text with `editor.fontLigatures`, `liga`
 /// and `calt` off by default and for `false`, on for `true`, a string as the CSS property, a `[lang]` block over it.
 #[gpui::test]

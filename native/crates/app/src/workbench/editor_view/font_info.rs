@@ -306,6 +306,10 @@ pub(in crate::workbench) const FONT_LIGATURES_OFF: &str = r#""liga" off, "calt" 
 /// editorOptions.ts `EditorFontLigatures.ON`: `editor.fontLigatures` `true`.
 pub(in crate::workbench) const FONT_LIGATURES_ON: &str = r#""liga" on, "calt" on"#;
 
+/// The custom `editor.fontLigatures` strings `font_feature_settings` has parsed, at most `PARSED_CAPACITY`.
+static PARSED: LazyLock<Mutex<HashMap<String, FontFeatures>>> = LazyLock::new(Mutex::default);
+const PARSED_CAPACITY: usize = 32;
+
 /// `editor.fontLigatures` as fontInfo.ts `fontFeatureSettings` takes it, the CSS `font-feature-settings` of the
 /// editor's text (`normal | [<string> [<integer [0,∞]> | on | off]?]#`), as the OpenType features GPUI shapes with: a
 /// tag is 4 printable ASCII characters (one that is not 4 ASCII letters or digits names no feature and is skipped), its
@@ -314,10 +318,8 @@ pub(in crate::workbench) const FONT_LIGATURES_ON: &str = r#""liga" on, "calt" on
 /// `EditorFontLigatures.OFF` and `ON`, the value of every editor that leaves the setting a boolean, without a lock or a
 /// hash, as the text area reads it on each frame (docs/performance.md, rule 3).
 pub(in crate::workbench) fn font_feature_settings(settings: &str) -> FontFeatures {
-    const PARSED_CAPACITY: usize = 32;
     static OFF: LazyLock<FontFeatures> = LazyLock::new(|| FontFeatures::new(parse_font_feature_settings(FONT_LIGATURES_OFF).unwrap_or_default()));
     static ON: LazyLock<FontFeatures> = LazyLock::new(|| FontFeatures::new(parse_font_feature_settings(FONT_LIGATURES_ON).unwrap_or_default()));
-    static PARSED: LazyLock<Mutex<HashMap<String, FontFeatures>>> = LazyLock::new(Mutex::default);
     match settings {
         FONT_LIGATURES_OFF => return OFF.clone(),
         FONT_LIGATURES_ON => return ON.clone(),
