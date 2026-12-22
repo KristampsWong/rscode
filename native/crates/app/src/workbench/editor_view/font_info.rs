@@ -313,7 +313,7 @@ const PARSED_CAPACITY: usize = 32;
 /// `editor.fontLigatures` as fontInfo.ts `fontFeatureSettings` takes it, the CSS `font-feature-settings` of the
 /// editor's text (`normal | [<string> [<integer [0,∞]> | on | off]?]#`), as the OpenType features GPUI shapes with: a
 /// tag is 4 printable ASCII characters (one that is not 4 ASCII letters or digits names no feature and is skipped), its
-/// value 1 when left out, and of a tag given twice the last counts; a comment outside a quoted tag is a token boundary.
+/// value 1 when left out, and of a tag given twice the last counts; a comment outside a quoted tag is a token boundary, whitespace is CSS's only, and a quoted tag's CSS escapes (`\\6c iga`) are decoded first.
 /// `normal`, and a value the property rejects, leave the font's own features (CSS drops the declaration). Parsed once per value;
 /// `EditorFontLigatures.OFF` and `ON`, the value of every editor that leaves the setting a boolean, without a lock or a
 /// hash, as the text area reads it on each frame (docs/performance.md, rule 3).
@@ -348,12 +348,11 @@ fn parse_font_feature_settings(settings: &str) -> Option<Vec<(FontFeatureTag, u3
     }
     loop {
         let quote = rest.chars().next().filter(|c| matches!(c, '"' | '\''))?;
-        let close = rest[1..].find(quote)? + 1;
-        let tag = &rest[1..close];
+        let (tag, after_tag) = css_string(&rest[1..], quote)?;
         if tag.len() != 4 || !tag.bytes().all(|byte| (0x20..=0x7e).contains(&byte)) {
             return None;
         }
-        let (value, after) = css_token(skip_space_and_comments(&rest[close + 1..]));
+        let (value, after) = css_token(skip_space_and_comments(after_tag));
         let value = match value {
             "" => 1,
             value if value.eq_ignore_ascii_case("on") => 1,
@@ -379,7 +378,7 @@ fn parse_font_feature_settings(settings: &str) -> Option<Vec<(FontFeatureTag, u3
 /// end. Only outside a quoted tag, whose contents are a CSS string.
 fn skip_space_and_comments(mut rest: &str) -> &str {
     loop {
-        rest = rest.trim_start();
+        rest = rest.trim_start_matches(is_css_whitespace);
         match rest.strip_prefix("/*") {
             Some(comment) => rest = comment.find("*/").map_or("", |end| &comment[end + 2..]),
             None => return rest,
@@ -387,9 +386,55 @@ fn skip_space_and_comments(mut rest: &str) -> &str {
     }
 }
 
+/// CSS Syntax 4.2 whitespace: space, tab, line feed, form feed and carriage return, not Unicode's (U+00A0 is not).
+fn is_css_whitespace(c: char) -> bool {
+    matches!(c, ' ' | '\t' | '\n' | '\x0c' | '\r')
+}
+
+/// CSS Syntax 4.3.5 consume a string token: the decoded contents of the string that follows its opening `quote`, and what
+/// follows its closing one. `\` escapes: 1 to 6 hex digits are a code point and one whitespace after them ends the escape
+/// and is consumed (`\r\n` counts as one), a backslash before a newline continues the line, and `\x` is `x`; a code
+/// point that is 0, a surrogate or above U+10FFFF is U+FFFD. `None` for a string left open or broken by a bare newline
+/// (CSS's bad-string), where the caller rejects the declaration. A comment marker inside is text.
+fn css_string(rest: &str, quote: char) -> Option<(String, &str)> {
+    let mut decoded = String::new();
+    let mut chars = rest.char_indices().peekable();
+    while let Some((at, c)) = chars.next() {
+        match c {
+            c if c == quote => return Some((decoded, &rest[at + c.len_utf8()..])),
+            '\n' | '\r' | '\x0c' => return None,
+            '\\' => match chars.next() {
+                None => return None,
+                Some((_, '\n' | '\x0c')) => {}
+                Some((_, '\r')) => {
+                    chars.next_if(|&(_, next)| next == '\n');
+                }
+                Some((_, first)) if first.is_ascii_hexdigit() => {
+                    let mut code = first.to_digit(16)?;
+                    for _ in 1..6 {
+                        match chars.next_if(|&(_, next)| next.is_ascii_hexdigit()) {
+                            Some((_, digit)) => code = code * 16 + digit.to_digit(16)?,
+                            None => break,
+                        }
+                    }
+                    if let Some((_, terminator)) = chars.next_if(|&(_, next)| is_css_whitespace(next)) {
+                        if terminator == '\r' {
+                            chars.next_if(|&(_, next)| next == '\n');
+                        }
+                    }
+                    decoded.push(char::from_u32(code).filter(|&c| c != '\0').unwrap_or('\u{fffd}'));
+                }
+                Some((_, escaped)) => decoded.push(escaped),
+            },
+            c => decoded.push(c),
+        }
+    }
+    None
+}
+
 /// The ident or number at the start of `rest`, up to whitespace, a comma or a comment, and what follows it.
 fn css_token(rest: &str) -> (&str, &str) {
-    rest.split_at(rest.find(|c: char| c.is_whitespace() || matches!(c, ',' | '/')).unwrap_or(rest.len()))
+    rest.split_at(rest.find(|c: char| is_css_whitespace(c) || matches!(c, ',' | '/')).unwrap_or(rest.len()))
 }
 
 #[cfg(test)]

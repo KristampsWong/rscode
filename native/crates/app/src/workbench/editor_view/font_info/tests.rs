@@ -124,10 +124,25 @@ fn font_feature_settings_are_parsed_like_css() {
     assert_eq!(features("'liga'/**/off"), tags(&[("liga", 0)]), "a comment is a token boundary");
     assert_eq!(features("'liga' /*,*/ off, 'calt' on"), tags(&[("liga", 0), ("calt", 1)]), "a comma in a comment splits nothing");
     assert_eq!(features("/* x */ 'li/*' 2, 'liga' /**/ 3"), tags(&[("liga", 3)]), "a quoted tag is a string, not a comment");
+    assert_eq!(features(r"'\6c iga' off"), tags(&[("liga", 0)]), "a hex escape ends at one whitespace, which it consumes");
+    assert_eq!(features(r"'\00006ciga' off, 'l\69ga' on"), tags(&[("liga", 1)]), "an escape takes at most 6 digits; one ends at a non-digit");
+    assert_eq!(features("'\\6c\r\niga' off"), tags(&[("liga", 0)]), "CRLF after a hex escape is one terminator");
+    assert_eq!(features(r"'\6c  iga' off"), [], "only one whitespace after a hex escape is consumed: the second is a 5th character");
+    assert_eq!(features(r#"'l\iga' 2, '\'\"\\x' 1"#), tags(&[("liga", 2)]), "\\x is x; escaped quotes and backslashes make 4 printable characters that name no feature");
+    assert_eq!(features("'li\\\nga' off"), tags(&[("liga", 0)]), "a backslash before a newline continues the string");
+    assert_eq!(features(r#"'l\'ga' 1, "\"iga" 1, 'liga' 3"#), tags(&[("liga", 3)]), "an escaped quote does not close the string");
+    assert_eq!(features(r"'a/*b' 2, '/*/*' 1, 'liga' 3"), tags(&[("liga", 3)]), "comment-like text in a quoted tag is literal");
+    assert_eq!(features(r"'\2f*xy' 2, 'liga' 3"), tags(&[("liga", 3)]), "an escaped slash before a star in a tag is text, not a comment");
+    assert_eq!(features("'liga' off"), tags(&[("liga", 0)]), "an ordinary space is CSS whitespace");
+    assert_eq!(features("'liga'\t\x0c\r\n off"), tags(&[("liga", 0)]), "tab, form feed, CR and LF are CSS whitespace");
+    assert_eq!(features("'liga'\u{a0}off"), [], "U+00A0 between tag and value is not CSS whitespace");
+    assert_eq!(features("'liga' off\u{a0}"), [], "U+00A0 after the value is not CSS whitespace");
+    assert_eq!(features("\u{a0}'liga' off"), [], "U+00A0 before a tag is not CSS whitespace");
+    assert_eq!(features("'liga' off,\u{a0}'calt' on"), [], "U+00A0 after a comma is not CSS whitespace");
     assert_eq!(features("'calt' off, 'cv01'"), tags(&[("calt", 0), ("cv01", 1)]));
     assert_eq!(features(" 'ss01' 2,'zero' ON , 'ss01' Off "), tags(&[("zero", 1), ("ss01", 0)]));
     assert_eq!(features("'a,bc', 'liga' 3"), tags(&[("liga", 3)]), "a tag that names no OpenType feature is skipped");
-    for rejected in ["normal", "", "liga", "'liga' maybe", "'liga' -1", "'liga' 1.5", "'ligature' on", "'liga' on,", "'liga"] {
+    for rejected in ["normal", "", "liga", "'liga' maybe", "'liga' -1", "'liga' 1.5", "'ligature' on", "'liga' on,", "'liga", "'li\nga' on", "'\\6c"] {
         assert_eq!(features(rejected), [], "{rejected:?}");
     }
 }
