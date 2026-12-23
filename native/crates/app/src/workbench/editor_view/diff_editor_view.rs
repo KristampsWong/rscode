@@ -15,6 +15,7 @@ use super::unchanged_regions_view::{PLACEHOLDER_HEIGHT, zero_based};
 use super::{EditorMetrics, LineNumbers, Workbench};
 use crate::workbench::comment_thread_floating::FloatingHost;
 use crate::workbench::hover::{HoverContent, HoverOptions};
+use crate::workbench::media_preview::media_kind;
 use crate::commands::Outcome;
 use crate::diff_editor::unchanged_regions::UnchangedRegion;
 use crate::diff_editor::{ComputedDiff, CustomDiff, DIFF_EDITOR_SCHEME, DiffInput, DiffZone, Side, ZoneContent, ZoneSide, additional_heights, diff_options, range_alignment, view_zones};
@@ -167,7 +168,10 @@ impl Workbench {
                 }
                 let custom = workbench.custom_diff_editor_for(&sides.1).filter(|view_type| !workbench.exceeds_max_file_size(view_type, &[(&sides.0.scheme, &sides.0.path), (&sides.1.scheme, &sides.1.path)]));
                 if let Some(view_type) = custom {
-                    return Ok(workbench.open_custom_editor(view_type, modified, Some((sides.0, label)), options, window, cx));
+                    return Ok(match media_kind(&view_type) {
+                        Some(kind) => workbench.open_media_preview_diff(kind, &view_type, sides.0, sides.1, label, &options, window, cx),
+                        None => workbench.open_custom_editor(view_type, modified, Some((sides.0, label)), options, window, cx),
+                    });
                 }
                 workbench.show_diff_editor(sides.0, sides.1, label, None, &options, window, cx);
                 Ok(Outcome::done())
@@ -724,6 +728,7 @@ impl Workbench {
             .font_family(metrics.font_family)
             .font_fallbacks(metrics.font_fallbacks)
             .font_weight(metrics.font_weight)
+            .font_features(self.editor_option(original, &crate::workbench::editor_options::FONT_LIGATURES))
             .text_size(px(metrics.font_size))
             .line_height(px(line_height))
             .bg(self.color("editor.background"))
