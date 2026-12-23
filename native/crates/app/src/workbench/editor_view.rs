@@ -2320,7 +2320,7 @@ impl Workbench {
             pixel_ratio: window.scale_factor(),
         };
         let cursor_look = if focused { self.focused_cursor_look(editor, layout, window, cx) } else { None };
-        let glide_text = cursor_glide::GlideText { font: gpui::Font { weight: metrics.font_weight, ..gpui::font(metrics.font_family) }, font_size: metrics.font_size, line_height: metrics.line_height, content_left: metrics.content_left() };
+        let glide_text = cursor_glide::GlideText { font: gpui::Font { weight: metrics.font_weight, fallbacks: metrics.font_fallbacks.cloned(), ..gpui::font(metrics.font_family) }, font_size: metrics.font_size, line_height: metrics.line_height, content_left: metrics.content_left() };
         let glide = cursor_look.and_then(|look| self.cursor_glide_frame(editor, look.opacity, glide_text, window, cx));
         let visible_model_lines = (!range.is_empty()).then(|| (editor.model_line(range.start), editor.model_line(range.end - 1)));
         if let Some((start, end)) = visible_model_lines {

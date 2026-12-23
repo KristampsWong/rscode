@@ -135,19 +135,15 @@ fn the_editor_font_keeps_the_fallback_families_of_the_setting(cx: &mut gpui::Tes
     });
     cx.run_until_parked();
     workbench.update_in(cx, |workbench, window, _| {
-        // Two installed families of this machine, whatever fonts it has.
-        let mut installed: Vec<String> = Vec::new();
-        for name in window.text_system().all_font_names() {
-            if installed.len() < 2 && installed_family(window, &name).is_some_and(|family| !installed.iter().any(|known| known.eq_ignore_ascii_case(&family))) {
-                installed.push(installed_family(window, &name).unwrap());
-            }
-        }
-        let [first, second] = installed.as_slice() else { return };
-        workbench.update_setting("editor.fontFamily", serde_json::json!(format!("'{first}', '{second}'")));
+        // The test text system has no fonts, so the list is resolved here as if both families were installed.
+        let list = "'First Test Font', 'Second Test Font'";
+        let first = intern("First Test Font");
+        RESOLVED.lock().unwrap().insert(list.to_owned(), first);
+        RESOLVED_WITH_FALLBACKS.lock().unwrap().insert(list.to_owned(), (first, Some(FontFallbacks::from_fonts(vec!["Second Test Font".to_owned()]))));
+        workbench.update_setting("editor.fontFamily", serde_json::json!(list));
         let font = workbench.global_editor_font(window);
-        let fallbacks = font.fallbacks.expect("the second family of the list is a fallback").fallback_list();
-        assert_eq!(font.family, intern(first));
-        assert!(fallbacks.iter().any(|family| family.eq_ignore_ascii_case(second)), "{fallbacks:?}");
+        assert_eq!(font.family, first);
+        assert_eq!(font.fallbacks.expect("the second family of the list is a fallback").fallback_list(), ["Second Test Font"]);
         let editor_font = workbench.editor_font(workbench.editors.active().unwrap(), window);
         assert_eq!(editor_font.fallbacks, font.fallbacks);
         assert_eq!(workbench.editor_metrics(workbench.editors.active().unwrap(), window).font_fallbacks, font.fallbacks);
