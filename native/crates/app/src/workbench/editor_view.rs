@@ -42,7 +42,7 @@ pub(super) mod unchanged_regions_view;
 use files::encoding::SUPPORTED_ENCODINGS;
 use serde_json::{Value, json};
 
-use font_info::EditorFont;
+use font_info::{EditorFont, EditorFontStyled as _};
 
 use super::Workbench;
 use super::editor_groups::TabBar;
@@ -482,11 +482,20 @@ impl Workbench {
         // Keyed by their place: actionbar.ts keeps the focused item's index when the actions change.
         let mut actions: Vec<_> = items.into_iter().enumerate().map(|(key, (order, action))| (order, self.title_action(bar, &key.to_string(), action, cx))).collect();
         actions.extend(self.terminal_editor_title_action(bar, cx).map(|action| (0., action)));
-        let resource = self.editors.pane_editor().map(|editor| editor.document().uri()).into_iter().collect::<Vec<_>>();
+        let pane = self.editors.pane_editor();
+        let resource = pane.map(|editor| editor.document().uri()).into_iter().collect::<Vec<_>>();
         let foreground = self.color("icon.foreground");
+        // preferences.contribution.ts Open Settings (JSON) (order 1), when Settings is in the editor area.
+        if pane.is_some_and(|editor| editor.document().is(super::modal_editor_group::PREFERENCES_EDITOR_SCHEME, Path::new(super::modal_editor_group::SETTINGS_EDITOR_PATH))) {
+            let id = super::preferences::SWITCH_TO_SETTINGS_JSON;
+            let title = crate::nls::localize_key(Some("vs/workbench/contrib/preferences/browser/preferences.contribution#openSettingsJson"), "Open Settings (JSON)").into_owned();
+            let icon = crate::menus::CommandIcon::Codicon("go-to-file".into());
+            let button = self.command_button_with_icon(id, Some(&icon), title, Vec::new(), foreground, cx).debug_selector(move || id.into());
+            actions.push((1., self.title_action(bar, &actions.len().to_string(), button, cx)));
+        }
         // preferences.contribution.ts Open Settings (UI) (order 1) on a user, workspace or folder settings file outside a
         // diff editor, and editor.contribution.ts Toggle Layout of a side by side editor, left of Split Editor.
-        let settings_ui = self.editors.pane_editor().filter(|_| self.editors.active_diff().is_none()).and_then(|editor| {
+        let settings_ui = pane.filter(|_| self.editors.active_diff().is_none()).and_then(|editor| {
             let document = editor.document();
             match self.is_user_settings_file(&document.path) {
                 true => Some(("workbench.action.openSettings2", Vec::new())),
@@ -1193,8 +1202,8 @@ impl Workbench {
 
     /// The resource the breadcrumbs show: a custom editor's is its resource's (`EditorResourceAccessor.getOriginalUri`).
     pub(super) fn breadcrumbs_resource(&self, editor: &OpenEditor, notebook_path: Option<PathBuf>) -> (String, PathBuf) {
-        // customEditorDiffInput.ts: a custom editor diff's resource is its modified side.
-        let custom_diff = self.editors.active_diff().filter(|diff| diff.custom.is_some()).map(|diff| diff.modified.path.clone());
+        // customEditorDiffInput.ts: a custom editor diff's resource is its modified side, its path without a git query.
+        let custom_diff = self.editors.active_diff().filter(|diff| diff.custom.is_some()).map(|diff| crate::editor::split_query(&diff.modified.scheme, &diff.modified.path).0.to_path_buf());
         // shortcut: a notebook's or custom editor diff's resource opens as a file, upgrade when they keep the URI.
         if let Some(path) = notebook_path.or(custom_diff) {
             return ("file".into(), path);
@@ -1473,7 +1482,7 @@ impl Workbench {
         }
         let metrics = self.editor_metrics(editor, window);
         let rows = self.editor_lines(editor, 0..editor.view_line_count(), metrics, window, cx);
-        div().flex_1().flex().flex_col().font_family(metrics.font_family).font_weight(metrics.font_weight).font_features(self.editor_option(editor, &FONT_LIGATURES)).text_size(px(metrics.font_size)).line_height(px(metrics.line_height)).children(rows)
+        div().flex_1().flex().flex_col().font_family(metrics.font_family).font_fallbacks(metrics.font_fallbacks).font_weight(metrics.font_weight).font_features(self.editor_option(editor, &FONT_LIGATURES)).text_size(px(metrics.font_size)).line_height(px(metrics.line_height)).children(rows)
     }
 
     pub(super) fn text_area(&self, editor: &OpenEditor, window: &mut Window, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -1549,6 +1558,7 @@ impl Workbench {
             .relative()
             .overflow_hidden()
             .font_family(metrics.font_family)
+            .font_fallbacks(metrics.font_fallbacks)
             // domFontInfo.ts `applyFontInfo`: the lines shape with `fontFeatureSettings` (`editor.fontLigatures`).
             .font_features(self.editor_option(editor, &FONT_LIGATURES))
             .text_size(px(metrics.font_size))
@@ -1627,7 +1637,9 @@ impl Workbench {
             .child(
                 canvas(
                     move |bounds, window, cx| {
-                        let (width, height) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+                        // Read when painting: an unfocused cell editor is built before its body sets this frame's height.
+                        let given_height = laid_out.read(cx).code_editor_height(group, model_id);
+                        let (width, height) = (f32::from(bounds.size.width), given_height.unwrap_or(f32::from(bounds.size.height)));
                         let pixel_ratio = window.scale_factor();
                         let minimap = minimap_enabled.then(|| minimap_info(width, height, metrics.content_left(), metrics.char_width, metrics.line_height, view_line_count, pixel_ratio, vertical_scrollbar_width, scroll_beyond_last_line, minimap_settings.layout));
                         // The margin and content right of a left minimap: pointer positions count from there.
@@ -1725,6 +1737,7 @@ impl Workbench {
                     ))
                     // editorScrollbar.ts clips the lines at contentWidth: the column right of the minimap stays empty.
                     .child(div().absolute().left_0().right(px(minimap_width - margin_shift)).top_0().bottom_0().overflow_hidden().child(div().absolute().left_0().right_0().top(px(lines_top)).font_weight(metrics.font_weight).children(rows)).children(self.cursor_glide_overlay(editor)))
+                    .children(self.merge_editor_overlays(editor, window, cx))
                     .children(self.marker_navigation_widget(editor, metrics.content_left(), metrics.char_width, cx))
                     .children(self.quick_diff_widget(editor, metrics, window, cx))
                     .children(self.references_peek_widget(editor, metrics.content_left(), metrics.char_width, window, cx))
@@ -2323,7 +2336,7 @@ impl Workbench {
             pixel_ratio: window.scale_factor(),
         };
         let cursor_look = if focused { self.focused_cursor_look(editor, layout, window, cx) } else { None };
-        let glide_text = cursor_glide::GlideText { font: gpui::Font { weight: metrics.font_weight, features: self.editor_option(editor, &FONT_LIGATURES), ..gpui::font(metrics.font_family) }, font_size: metrics.font_size, line_height: metrics.line_height, content_left: metrics.content_left() };
+        let glide_text = cursor_glide::GlideText { font: gpui::Font { weight: metrics.font_weight, features: self.editor_option(editor, &FONT_LIGATURES), fallbacks: metrics.font_fallbacks.cloned(), ..gpui::font(metrics.font_family) }, font_size: metrics.font_size, line_height: metrics.line_height, content_left: metrics.content_left() };
         let glide = cursor_look.and_then(|look| self.cursor_glide_frame(editor, look.opacity, glide_text, window, cx));
         let visible_model_lines = (!range.is_empty()).then(|| (editor.model_line(range.start), editor.model_line(range.end - 1)));
         if let Some((start, end)) = visible_model_lines {
@@ -2759,11 +2772,16 @@ impl Workbench {
                     content = content.child(self.drop_target_marker(layout.x(target.column) * char_width));
                 }
                 let segment_columns = (segment.start_x(&layout), if segment.last { f32::MAX } else { segment.end_x(&layout) });
-                // The click handlers take the model text's visible column; the injected text's x is left out here.
+                // The click handlers take the model text's visible column or the pointer's mouse column; the
+                // injected text's x is mapped back to its model column.
                 let layout_x_at = move |workbench: &Workbench, x: gpui::Pixels| ((f32::from(x) - workbench.text_area_left.get() - metrics.content_left() + scroll_left + shift) / char_width).clamp(segment_columns.0, segment_columns.1);
                 let visible_at = move |workbench: &Workbench, x: gpui::Pixels| {
                     let x = layout_x_at(workbench, x);
                     workbench.editors.active().map_or(x, |editor| editor.line_layout(index).model_visible(x))
+                };
+                let mouse_visible_at = move |workbench: &Workbench, x: gpui::Pixels| {
+                    let x = layout_x_at(workbench, x);
+                    workbench.editors.active().map_or(x, |editor| editor.line_layout(index).mouse_visible(x))
                 };
                 let content = div()
                     .relative()
@@ -2790,7 +2808,7 @@ impl Workbench {
                         }
                         workbench.selecting_text = Some(MouseDown { count: event.click_count, on_gutter: false });
                         workbench.fold_mouse_down = workbench.at_line_end(index, visible).then_some((index, false));
-                        workbench.click_text(index, visible, modifiers, modifiers.shift, event.click_count, cx);
+                        workbench.click_text_at(index, visible, mouse_visible_at(workbench, event.position.x), modifiers, modifiers.shift, event.click_count, cx);
                         let layout_x = layout_x_at(workbench, event.position.x);
                         if let Some(editor) = workbench.editors.active_mut().filter(|_| event.click_count == 1) {
                             editor.click_past_injections(index, layout_x);
@@ -2815,7 +2833,7 @@ impl Workbench {
                         workbench.selecting_text = Some(MouseDown { count: event.click_count, on_gutter: false });
                         let visible = visible_at(workbench, event.position.x);
                         workbench.fold_mouse_down = workbench.at_line_end(index, visible).then_some((index, false));
-                        workbench.column_select_text(index, visible, event.modifiers.shift, cx);
+                        workbench.column_select_text(index, mouse_visible_at(workbench, event.position.x), event.modifiers.shift, cx);
                         workbench.show_long_line(index, visible, char_width, cx);
                     }))
                     .on_mouse_up(MouseButton::Left, cx.listener(move |workbench, event: &MouseUpEvent, window, cx| {
@@ -2872,10 +2890,11 @@ impl Workbench {
                             Some(MouseButton::Left) if workbench.text_drag.is_some() => workbench.drag_text(index, visible_at(workbench, event.position.x), event.modifiers.alt, cx),
                             Some(MouseButton::Left) if workbench.selecting_text.is_some() && workbench.drag_scrolling.is_none() => {
                                 let visible = visible_at(workbench, event.position.x);
-                                workbench.drag_select(index, visible, event.modifiers, cx);
+                                let position = workbench.text_position(index, visible);
+                                workbench.drag_select_at(position, mouse_visible_at(workbench, event.position.x), event.modifiers, true, cx);
                                 workbench.keep_click_at_row_end(view_line, visible);
                             }
-                            Some(MouseButton::Middle) if workbench.selecting_text.is_some() => workbench.column_select_text(index, visible_at(workbench, event.position.x), true, cx),
+                            Some(MouseButton::Middle) if workbench.selecting_text.is_some() => workbench.column_select_text(index, mouse_visible_at(workbench, event.position.x), true, cx),
                             _ => {}
                         }
                     }));
@@ -3127,8 +3146,15 @@ impl Workbench {
     }
 
     pub(super) fn click_text(&mut self, line: usize, visible: f32, modifiers: gpui::Modifiers, select: bool, click_count: usize, cx: &mut Context<Self>) {
+        self.click_text_at(line, visible, visible, modifiers, select, click_count, cx);
+    }
+
+    /// `click_text` with the pointer's mouse column kept apart from the model position: `visible` is the
+    /// model column nearest the pointer, `mouse_visible` its mouse column (`mouseColumn`), past the line's
+    /// end too.
+    pub(super) fn click_text_at(&mut self, line: usize, visible: f32, mouse_visible: f32, modifiers: gpui::Modifiers, select: bool, click_count: usize, cx: &mut Context<Self>) {
         let position = self.text_position(line, visible);
-        self.dispatch_mouse(position, visible, modifiers, select, click_count, true, cx);
+        self.dispatch_mouse(position, mouse_visible, modifiers, select, click_count, true, cx);
     }
 
     /// Half of a `suppressMouseDown` view zone: a press there focuses the editor and starts a mouse-down operation at
@@ -3234,7 +3260,8 @@ impl Workbench {
     }
 
     /// The middle button selects a column (`editor.scrollOnMiddleClick` off): from the pointer, or with
-    /// Shift or while dragging from where the last column selection started.
+    /// Shift or while dragging from where the last column selection started. `visible` is the pointer's mouse
+    /// column, past the line's end too.
     fn column_select_text(&mut self, line: usize, visible: f32, extend: bool, cx: &mut Context<Self>) {
         let editor = self.editors.active_mut().expect("text is clickable only with an editor open");
         let before = editor.selections.clone();
@@ -3679,6 +3706,7 @@ impl Workbench {
 #[derive(Clone, Copy)]
 pub(super) struct EditorMetrics {
     pub(super) font_family: &'static str,
+    pub(super) font_fallbacks: font_info::EditorFallbacks,
     pub(super) font_weight: gpui::FontWeight,
     pub(super) font_size: f32,
     pub(super) line_height: f32,
@@ -3747,9 +3775,9 @@ impl EditorMetrics {
     }
 
     pub(super) fn measure_with_min_chars(window: &Window, editor_font: EditorFont, line_count: usize, line_numbers: LineNumbers, min_chars: usize) -> Self {
-        let EditorFont { family, weight, size: font_size, line_height } = editor_font;
+        let EditorFont { family, fallbacks, weight, size: font_size, line_height } = editor_font;
         let text_system = window.text_system();
-        let text_font = gpui::Font { weight, ..font(family) };
+        let text_font = gpui::Font { weight, fallbacks: fallbacks.cloned(), ..font(family) };
         let font_id = text_system.resolve_font(&text_font);
         let advance = |c: char| text_system.advance(font_id, px(font_size), c).expect("a monospace font has ASCII glyphs").width.into();
         let max_digit_width = ('0'..='9').map(advance).fold(0., f32::max);
@@ -3764,7 +3792,7 @@ impl EditorMetrics {
         // content box takes its width (`decoration_types::ContentStyle::text_columns`).
         crate::editor::set_emoji_columns(shaped("\u{2705}") / advance('x'));
         let digits = if line_numbers == LineNumbers::Off { 0 } else { line_count.to_string().len().max(min_chars) };
-        EditorMetrics { font_family: family, font_weight: weight, font_size, line_height, char_width: advance('x'), line_numbers, line_numbers_width: (digits as f32 * max_digit_width).round(), decorations_width: DECORATIONS_WIDTH, glyph_margin: true }
+        EditorMetrics { font_family: family, font_fallbacks: fallbacks, font_weight: weight, font_size, line_height, char_width: advance('x'), line_numbers, line_numbers_width: (digits as f32 * max_digit_width).round(), decorations_width: DECORATIONS_WIDTH, glyph_margin: true }
     }
 }
 
@@ -4556,7 +4584,7 @@ mod tests {
         let (metrics, shaped0, shaped1, layout0, layout1) = workbench.update_in(cx, |workbench, window, _| {
             let editor = workbench.editors.active().expect("thai.txt is open");
             let metrics = workbench.editor_metrics(editor, window);
-            let font = gpui::Font { weight: metrics.font_weight, ..gpui::font(metrics.font_family) };
+            let font = gpui::Font { weight: metrics.font_weight, fallbacks: metrics.font_fallbacks.cloned(), ..gpui::font(metrics.font_family) };
             let shape = |text: &str| {
                 let run = gpui::TextRun { len: text.len(), font: font.clone(), color: gpui::Hsla::default(), background_color: None, underline: None, strikethrough: None };
                 window.text_system().shape_line(text.to_string().into(), gpui::px(metrics.font_size), &[run], None)
